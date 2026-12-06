@@ -30,10 +30,11 @@ class DynamicLaunchManager(Node):
         
         # p3: 屋根下入口から終点まで→dwa+gnss
         self._command_3 = "bash -c 'source ~/ros2_ws/install/setup.bash && ros2 launch keep_going_arcanain process_3_gnss_dwa.launch.py'"
-        
-        # 今回の確認走行はP3を最終プロセスとする。
 
-        # GPSの終了
+        # p4: 切り替え点から GNSS + Pure Pursuit で走行する。
+        self._command_4 = "bash -c 'source ~/ros2_ws/install/setup.bash && ros2 launch keep_going_arcanain process_4_gnss_purepursuit.launch.py'"
+
+        # process 1 (gnss dwa) の終了
         self.ps_1_topic = "/gnss_emcl_1" 
         #↑ スタートから屋根下入口に到達した時にture，decision_contrllerが発行する
         self.ps_1_topic_type = Bool
@@ -53,10 +54,19 @@ class DynamicLaunchManager(Node):
         self.last_gnss_xy = None
         self.last_gnss_time = None
 
+        # GNSS DWA→Pure Pursuit 切り替え条件: RTK Fix(status==2) かつ指定ポイントから半径内，往路
+        self.p3_to_p4_point = (246.254, 170.163)  # /gnss_pose の (x, y) [m]
+        self.p3_to_p4_radius = 2.0  # [m]
+        self.p3_fix_status = None
+        self.p3_fix_time = None
+        self.p3_gnss_xy = None
+        self.p3_gnss_time = None
+
         # subprocesses
         self.process_1 = None # start to the front of the roof: GPS
         self.process_2 = None # unter the roof: Lider, EMCL
         self.process_3 = None # roof to end: GPS
+        self.process_4 = None # GNSS + Pure Pursuit
 
         ## Subscriber 
         # For process 1
@@ -89,6 +99,20 @@ class DynamicLaunchManager(Node):
             10
         )
 
+        # For process 3 -> 4 (RTK Fix かつ 指定ポイント近傍)
+        self.p3_fix_subscriber = self.create_subscription(
+            NavSatFix,
+            '/ublox_gps_node/fix',
+            self.p3_fix_callback,
+            10
+        )
+        self.p3_gnss_pose_subscriber = self.create_subscription(
+            PoseStamped,
+            '/gnss_pose',
+            self.p3_gnss_pose_callback,
+            10
+        )
+
 
         # 最初のプロセスを起動
         self.get_logger().info("Starting launch file...")
@@ -97,7 +121,8 @@ class DynamicLaunchManager(Node):
 
         self.process_1_to_2_flag = False # process 1が終了し，processs2が起動したことを表すフラグ
         self.process_2_to_3_flag = False # process 2が終了し，processs3が起動したことを表すフラグ
-        
+        self.process_3_to_4_flag = False # process 3が終了し，process 4が起動したことを表すフラグ
+
     ## 以上コンストラクタ
 
     # Process 1
@@ -193,6 +218,19 @@ class DynamicLaunchManager(Node):
             
     
     
+    # Process 4
+    def start_process_4(self)->bool:
+        """指定されたlaunchファイルを起動"""
+
+        self.get_logger().info(f"Executing command: {self._command_4}")
+        # サブプロセスを開始（bash環境を指定）
+        self.process_4 = subprocess.Popen(self._command_4, shell=True, executable='/bin/bash')
+        self.get_logger().info("Launch file started.")
+
+        if not self.process_4:
+            return False
+        return True
+
     ###################
     #### Callbacks ####
     ###################
@@ -255,7 +293,53 @@ class DynamicLaunchManager(Node):
             if result == True:
                 self.get_logger().info("Process switched from 2 to 3 successfully.")
                 self.process_2_to_3_flag = True
-    
+
+    def p3_fix_callback(self, msg: NavSatFix):
+        if self.process_3 is None:
+            return
+        self.p3_fix_status = msg.status.status
+        self.p3_fix_time = self.get_clock().now()
+        self.check_process_3_to_4()
+
+    def p3_gnss_pose_callback(self, msg: PoseStamped):
+        if self.process_3 is None:
+            return
+        self.p3_gnss_xy = (msg.pose.position.x, msg.pose.position.y)
+        self.p3_gnss_time = self.get_clock().now()
+        self.check_process_3_to_4()
+
+    def check_process_3_to_4(self):
+        '''RTK Fix かつ 指定ポイントから半径内なら process 3 -> 4 に切り替える'''
+        if self.process_3_to_4_flag or self.process_3 is None:
+            return
+        if self.process_3.poll() is not None:
+            return
+        if self.p3_fix_time is None or self.p3_gnss_time is None:
+            return
+        now = self.get_clock().now()
+        if (now - self.p3_fix_time).nanoseconds * 1e-9 > self.gnss_msg_timeout:
+            return
+        if (now - self.p3_gnss_time).nanoseconds * 1e-9 > self.gnss_msg_timeout:
+            return
+        if self.p3_fix_status != 2:
+            return
+
+        px, py = self.p3_to_p4_point
+        dist = math.hypot(self.p3_gnss_xy[0] - px, self.p3_gnss_xy[1] - py)
+        if not math.isfinite(dist) or dist > self.p3_to_p4_radius:
+            return
+
+        self.get_logger().info(
+            f"RTK fix (status={self.p3_fix_status}) and {dist:.2f} m from {self.p3_to_p4_point}. "
+            "Switching from process 3 to 4...")
+        stop_result = self.stop_process_3()
+        if stop_result:
+            result = self.start_process_4()
+            if result == True:
+                self.get_logger().info("Process switched from 3 to 4 successfully.")
+                self.process_3_to_4_flag = True
+
+
 def main(args=None):
     rclpy.init(args=args)
     node = DynamicLaunchManager()
