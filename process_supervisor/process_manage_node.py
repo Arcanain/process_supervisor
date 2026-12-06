@@ -34,6 +34,18 @@ class DynamicLaunchManager(Node):
         # p4: 切り替え点から GNSS + Pure Pursuit で走行する。
         self._command_4 = "bash -c 'source ~/ros2_ws/install/setup.bash && ros2 launch keep_going_arcanain process_4_gnss_purepursuit.launch.py'"
 
+        # p5: 往路を GNSS + DWA で走行する。
+        self._command_5 = "bash -c 'source ~/ros2_ws/install/setup.bash && ros2 launch keep_going_arcanain process_5_gnss_dwa.launch.py'"
+
+        # p6: 復路を GNSS + DWA で走行する。
+        self._command_6 = "bash -c 'source ~/ros2_ws/install/setup.bash && ros2 launch keep_going_arcanain process_6_gnss_dwa.launch_return.py'"
+
+        # p7: 復路を GNSS + Pure Pursuit で走行する。
+        self._command_7 = "bash -c 'source ~/ros2_ws/install/setup.bash && ros2 launch keep_going_arcanain process_7_gnss_purepuresuit.launch.py'"
+
+        # p8: 復路を GNSS + DWA で走行する。
+        self._command_8 = "bash -c 'source ~/ros2_ws/install/setup.bash && ros2 launch keep_going_arcanain process_8_gnss_dwa.launch.py'"
+
         # process 1 (gnss dwa) の終了
         self.ps_1_topic = "/gnss_emcl_1" 
         #↑ スタートから屋根下入口に到達した時にture，decision_contrllerが発行する
@@ -62,11 +74,49 @@ class DynamicLaunchManager(Node):
         self.p3_gnss_xy = None
         self.p3_gnss_time = None
 
+        # 往路 Pure Pursuit → DWA: RTK Fix(status==2) かつ指定ポイントから半径内
+        self.p4_to_p5_point = (304.448, 199.484)  # 仮の切り替え点。/gnss_pose の (x, y) [m]
+        self.p4_to_p5_radius = 2.0  # [m]
+        self.p4_fix_status = None
+        self.p4_fix_time = None
+        self.p4_gnss_xy = None
+        self.p4_gnss_time = None
+
+        # 往路 DWA → 復路 DWA: RTK Fix(status==2) かつ指定ポイントから半径内
+        self.p5_to_p6_point = (396.279, -28.2973)  # 仮の切り替え点。/gnss_pose の (x, y) [m]
+        self.p5_to_p6_radius = 2.0  # [m]
+        self.p5_fix_status = None
+        self.p5_fix_time = None
+        self.p5_gnss_xy = None
+        self.p5_gnss_time = None
+
+        # 復路 DWA → Pure Pursuit: RTK Fix(status==2) かつ指定ポイントから半径内
+        self.p6_to_p7_point = (304.393, 199.266)  # 仮の切り替え点。/gnss_pose の (x, y) [m]
+        self.p6_to_p7_radius = 2.0  # [m]
+        self.p6_fix_status = None
+        self.p6_fix_time = None
+        self.p6_gnss_xy = None
+        self.p6_gnss_time = None
+
+        # 復路 Pure Pursuit → DWA: RTK Fix(status==2) かつ指定ポイントから半径内
+        self.p7_to_p8_point = (245.892, 170.042)  # 仮の切り替え点。/gnss_pose の (x, y) [m]
+        self.p7_to_p8_radius = 2.0  # [m]
+        self.p7_fix_status = None
+        self.p7_fix_time = None
+        self.p7_gnss_xy = None
+        self.p7_gnss_time = None
+
         # subprocesses
         self.process_1 = None # start to the front of the roof: GPS
         self.process_2 = None # unter the roof: Lider, EMCL
         self.process_3 = None # roof to end: GPS
         self.process_4 = None # GNSS + Pure Pursuit
+        self.process_5 = None # GNSS + DWA
+        # 以下復路
+        # pathは　_b.csvを指定すること
+        self.process_6 = None # GNSS + DWA
+        self.process_7 = None # GNSS + Pure Pursuit
+        self.process_8 = None # GNSS + DWA
 
         ## Subscriber 
         # For process 1
@@ -114,6 +164,62 @@ class DynamicLaunchManager(Node):
         )
 
 
+        # For process 4 -> 5 (RTK Fix かつ 指定ポイント近傍)
+        self.p4_fix_subscriber = self.create_subscription(
+            NavSatFix,
+            '/ublox_gps_node/fix',
+            self.p4_fix_callback,
+            10
+        )
+        self.p4_gnss_pose_subscriber = self.create_subscription(
+            PoseStamped,
+            '/gnss_pose',
+            self.p4_gnss_pose_callback,
+            10
+        )
+
+        # For process 5 -> 6 (RTK Fix かつ 指定ポイント近傍)
+        self.p5_fix_subscriber = self.create_subscription(
+            NavSatFix,
+            '/ublox_gps_node/fix',
+            self.p5_fix_callback,
+            10
+        )
+        self.p5_gnss_pose_subscriber = self.create_subscription(
+            PoseStamped,
+            '/gnss_pose',
+            self.p5_gnss_pose_callback,
+            10
+        )
+
+        # For process 6 -> 7 (RTK Fix かつ 指定ポイント近傍)
+        self.p6_fix_subscriber = self.create_subscription(
+            NavSatFix,
+            '/ublox_gps_node/fix',
+            self.p6_fix_callback,
+            10
+        )
+        self.p6_gnss_pose_subscriber = self.create_subscription(
+            PoseStamped,
+            '/gnss_pose',
+            self.p6_gnss_pose_callback,
+            10
+        )
+
+        # For process 7 -> 8 (RTK Fix かつ 指定ポイント近傍)
+        self.p7_fix_subscriber = self.create_subscription(
+            NavSatFix,
+            '/ublox_gps_node/fix',
+            self.p7_fix_callback,
+            10
+        )
+        self.p7_gnss_pose_subscriber = self.create_subscription(
+            PoseStamped,
+            '/gnss_pose',
+            self.p7_gnss_pose_callback,
+            10
+        )
+
         # 最初のプロセスを起動
         self.get_logger().info("Starting launch file...")
         self.start_process_1()
@@ -122,6 +228,11 @@ class DynamicLaunchManager(Node):
         self.process_1_to_2_flag = False # process 1が終了し，processs2が起動したことを表すフラグ
         self.process_2_to_3_flag = False # process 2が終了し，processs3が起動したことを表すフラグ
         self.process_3_to_4_flag = False # process 3が終了し，process 4が起動したことを表すフラグ
+
+        self.process_4_to_5_flag = False # process 4が終了し，process 5が起動したことを表すフラグ
+        self.process_5_to_6_flag = False # process 5が終了し，process 6が起動したことを表すフラグ
+        self.process_6_to_7_flag = False # process 6が終了し，process 7が起動したことを表すフラグ
+        self.process_7_to_8_flag = False # process 7が終了し，process 8が起動したことを表すフラグ
 
     ## 以上コンストラクタ
 
@@ -228,6 +339,126 @@ class DynamicLaunchManager(Node):
         self.get_logger().info("Launch file started.")
 
         if not self.process_4:
+            return False
+        return True
+
+    def stop_process_4(self)->bool:
+        '''terminate subprocess: process 4'''
+        if self.process_4:
+            self.get_logger().info("Sending SIGINT (Ctrl+C) to the subprocess...")
+            try:
+                # SIGINT を送信
+                os.kill(self.process_4.pid, signal.SIGINT)
+                self.process_4.wait()  # プロセスが終了するまで待つ
+                self.get_logger().info("Launch file stopped.")
+                result = True
+            except Exception as e:
+                self.get_logger().error(f"Failed to stop subprocess: {e}")
+                result = False
+            finally:
+                self.process_4 = None
+                return result
+
+    # Process 5
+    def start_process_5(self)->bool:
+        """指定されたlaunchファイルを起動"""
+
+        self.get_logger().info(f"Executing command: {self._command_5}")
+        # サブプロセスを開始（bash環境を指定）
+        self.process_5 = subprocess.Popen(self._command_5, shell=True, executable='/bin/bash')
+        self.get_logger().info("Launch file started.")
+
+        if not self.process_5:
+            return False
+        return True
+
+    def stop_process_5(self)->bool:
+        '''terminate subprocess: process 5'''
+        if self.process_5:
+            self.get_logger().info("Sending SIGINT (Ctrl+C) to the subprocess...")
+            try:
+                # SIGINT を送信
+                os.kill(self.process_5.pid, signal.SIGINT)
+                self.process_5.wait()  # プロセスが終了するまで待つ
+                self.get_logger().info("Launch file stopped.")
+                result = True
+            except Exception as e:
+                self.get_logger().error(f"Failed to stop subprocess: {e}")
+                result = False
+            finally:
+                self.process_5 = None
+                return result
+
+    # Process 6
+    def start_process_6(self)->bool:
+        """指定されたlaunchファイルを起動"""
+
+        self.get_logger().info(f"Executing command: {self._command_6}")
+        # サブプロセスを開始（bash環境を指定）
+        self.process_6 = subprocess.Popen(self._command_6, shell=True, executable='/bin/bash')
+        self.get_logger().info("Launch file started.")
+
+        if not self.process_6:
+            return False
+        return True
+
+    def stop_process_6(self)->bool:
+        '''terminate subprocess: process 6'''
+        if self.process_6:
+            self.get_logger().info("Sending SIGINT (Ctrl+C) to the subprocess...")
+            try:
+                # SIGINT を送信
+                os.kill(self.process_6.pid, signal.SIGINT)
+                self.process_6.wait()  # プロセスが終了するまで待つ
+                self.get_logger().info("Launch file stopped.")
+                result = True
+            except Exception as e:
+                self.get_logger().error(f"Failed to stop subprocess: {e}")
+                result = False
+            finally:
+                self.process_6 = None
+                return result
+
+    # Process 7
+    def start_process_7(self)->bool:
+        """指定されたlaunchファイルを起動"""
+
+        self.get_logger().info(f"Executing command: {self._command_7}")
+        # サブプロセスを開始（bash環境を指定）
+        self.process_7 = subprocess.Popen(self._command_7, shell=True, executable='/bin/bash')
+        self.get_logger().info("Launch file started.")
+
+        if not self.process_7:
+            return False
+        return True
+
+    def stop_process_7(self)->bool:
+        '''terminate subprocess: process 7'''
+        if self.process_7:
+            self.get_logger().info("Sending SIGINT (Ctrl+C) to the subprocess...")
+            try:
+                # SIGINT を送信
+                os.kill(self.process_7.pid, signal.SIGINT)
+                self.process_7.wait()  # プロセスが終了するまで待つ
+                self.get_logger().info("Launch file stopped.")
+                result = True
+            except Exception as e:
+                self.get_logger().error(f"Failed to stop subprocess: {e}")
+                result = False
+            finally:
+                self.process_7 = None
+                return result
+
+    # Process 8
+    def start_process_8(self)->bool:
+        """指定されたlaunchファイルを起動"""
+
+        self.get_logger().info(f"Executing command: {self._command_8}")
+        # サブプロセスを開始（bash環境を指定）
+        self.process_8 = subprocess.Popen(self._command_8, shell=True, executable='/bin/bash')
+        self.get_logger().info("Launch file started.")
+
+        if not self.process_8:
             return False
         return True
 
@@ -338,6 +569,189 @@ class DynamicLaunchManager(Node):
             if result == True:
                 self.get_logger().info("Process switched from 3 to 4 successfully.")
                 self.process_3_to_4_flag = True
+
+    def p4_fix_callback(self, msg: NavSatFix):
+        if self.process_4 is None:
+            return
+        self.p4_fix_status = msg.status.status
+        self.p4_fix_time = self.get_clock().now()
+        self.check_process_4_to_5()
+
+    def p4_gnss_pose_callback(self, msg: PoseStamped):
+        if self.process_4 is None:
+            return
+        self.p4_gnss_xy = (msg.pose.position.x, msg.pose.position.y)
+        self.p4_gnss_time = self.get_clock().now()
+        self.check_process_4_to_5()
+
+    def check_process_4_to_5(self):
+        '''RTK Fix かつ 指定ポイントから半径内なら process 4 -> 5 に切り替える'''
+        if self.process_4_to_5_flag or self.process_4 is None:
+            return
+        if self.process_4.poll() is not None:
+            return
+        if self.p4_fix_time is None or self.p4_gnss_time is None:
+            return
+        now = self.get_clock().now()
+        if (now - self.p4_fix_time).nanoseconds * 1e-9 > self.gnss_msg_timeout:
+            return
+        if (now - self.p4_gnss_time).nanoseconds * 1e-9 > self.gnss_msg_timeout:
+            return
+        if self.p4_fix_status != 2:
+            return
+
+        px, py = self.p4_to_p5_point
+        dist = math.hypot(self.p4_gnss_xy[0] - px, self.p4_gnss_xy[1] - py)
+        if not math.isfinite(dist) or dist > self.p4_to_p5_radius:
+            return
+
+        self.get_logger().info(
+            f"RTK fix (status={self.p4_fix_status}) and {dist:.2f} m from {self.p4_to_p5_point}. "
+            "Switching from process 4 to 5...")
+        stop_result = self.stop_process_4()
+        if stop_result:
+            result = self.start_process_5()
+            if result == True:
+                self.get_logger().info("Process switched from 3 to 4 successfully.")
+                self.process_4_to_5_flag = True
+
+
+    def p5_fix_callback(self, msg: NavSatFix):
+        if self.process_5 is None:
+            return
+        self.p5_fix_status = msg.status.status
+        self.p5_fix_time = self.get_clock().now()
+        self.check_process_5_to_6()
+
+    def p5_gnss_pose_callback(self, msg: PoseStamped):
+        if self.process_5 is None:
+            return
+        self.p5_gnss_xy = (msg.pose.position.x, msg.pose.position.y)
+        self.p5_gnss_time = self.get_clock().now()
+        self.check_process_5_to_6()
+
+    def check_process_5_to_6(self):
+        '''RTK Fix かつ 指定ポイントから半径内なら process 5 -> 6 に切り替える'''
+        if self.process_5_to_6_flag or self.process_5 is None:
+            return
+        if self.process_5.poll() is not None:
+            return
+        if self.p5_fix_time is None or self.p5_gnss_time is None:
+            return
+        now = self.get_clock().now()
+        if (now - self.p5_fix_time).nanoseconds * 1e-9 > self.gnss_msg_timeout:
+            return
+        if (now - self.p5_gnss_time).nanoseconds * 1e-9 > self.gnss_msg_timeout:
+            return
+        if self.p5_fix_status != 2:
+            return
+
+        px, py = self.p5_to_p6_point
+        dist = math.hypot(self.p5_gnss_xy[0] - px, self.p5_gnss_xy[1] - py)
+        if not math.isfinite(dist) or dist > self.p5_to_p6_radius:
+            return
+
+        self.get_logger().info(
+            f"RTK fix (status={self.p5_fix_status}) and {dist:.2f} m from {self.p5_to_p6_point}. "
+            "Switching from process 5 to 6...")
+        stop_result = self.stop_process_5()
+        if stop_result:
+            result = self.start_process_6()
+            if result == True:
+                self.get_logger().info("Process switched from 3 to 4 successfully.")
+                self.process_5_to_6_flag = True
+
+
+    def p6_fix_callback(self, msg: NavSatFix):
+        if self.process_6 is None:
+            return
+        self.p6_fix_status = msg.status.status
+        self.p6_fix_time = self.get_clock().now()
+        self.check_process_6_to_7()
+
+    def p6_gnss_pose_callback(self, msg: PoseStamped):
+        if self.process_6 is None:
+            return
+        self.p6_gnss_xy = (msg.pose.position.x, msg.pose.position.y)
+        self.p6_gnss_time = self.get_clock().now()
+        self.check_process_6_to_7()
+
+    def check_process_6_to_7(self):
+        '''RTK Fix かつ 指定ポイントから半径内なら process 6 -> 7 に切り替える'''
+        if self.process_6_to_7_flag or self.process_6 is None:
+            return
+        if self.process_6.poll() is not None:
+            return
+        if self.p6_fix_time is None or self.p6_gnss_time is None:
+            return
+        now = self.get_clock().now()
+        if (now - self.p6_fix_time).nanoseconds * 1e-9 > self.gnss_msg_timeout:
+            return
+        if (now - self.p6_gnss_time).nanoseconds * 1e-9 > self.gnss_msg_timeout:
+            return
+        if self.p6_fix_status != 2:
+            return
+
+        px, py = self.p6_to_p7_point
+        dist = math.hypot(self.p6_gnss_xy[0] - px, self.p6_gnss_xy[1] - py)
+        if not math.isfinite(dist) or dist > self.p6_to_p7_radius:
+            return
+
+        self.get_logger().info(
+            f"RTK fix (status={self.p6_fix_status}) and {dist:.2f} m from {self.p6_to_p7_point}. "
+            "Switching from process 6 to 7...")
+        stop_result = self.stop_process_6()
+        if stop_result:
+            result = self.start_process_7()
+            if result == True:
+                self.get_logger().info("Process switched from 3 to 4 successfully.")
+                self.process_6_to_7_flag = True
+
+
+    def p7_fix_callback(self, msg: NavSatFix):
+        if self.process_7 is None:
+            return
+        self.p7_fix_status = msg.status.status
+        self.p7_fix_time = self.get_clock().now()
+        self.check_process_7_to_8()
+
+    def p7_gnss_pose_callback(self, msg: PoseStamped):
+        if self.process_7 is None:
+            return
+        self.p7_gnss_xy = (msg.pose.position.x, msg.pose.position.y)
+        self.p7_gnss_time = self.get_clock().now()
+        self.check_process_7_to_8()
+
+    def check_process_7_to_8(self):
+        '''RTK Fix かつ 指定ポイントから半径内なら process 7 -> 8 に切り替える'''
+        if self.process_7_to_8_flag or self.process_7 is None:
+            return
+        if self.process_7.poll() is not None:
+            return
+        if self.p7_fix_time is None or self.p7_gnss_time is None:
+            return
+        now = self.get_clock().now()
+        if (now - self.p7_fix_time).nanoseconds * 1e-9 > self.gnss_msg_timeout:
+            return
+        if (now - self.p7_gnss_time).nanoseconds * 1e-9 > self.gnss_msg_timeout:
+            return
+        if self.p7_fix_status != 2:
+            return
+
+        px, py = self.p7_to_p8_point
+        dist = math.hypot(self.p7_gnss_xy[0] - px, self.p7_gnss_xy[1] - py)
+        if not math.isfinite(dist) or dist > self.p7_to_p8_radius:
+            return
+
+        self.get_logger().info(
+            f"RTK fix (status={self.p7_fix_status}) and {dist:.2f} m from {self.p7_to_p8_point}. "
+            "Switching from process 7 to 8...")
+        stop_result = self.stop_process_7()
+        if stop_result:
+            result = self.start_process_8()
+            if result == True:
+                self.get_logger().info("Process switched from 3 to 4 successfully.")
+                self.process_7_to_8_flag = True
 
 
 def main(args=None):
